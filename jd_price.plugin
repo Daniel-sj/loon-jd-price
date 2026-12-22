@@ -6,7 +6,7 @@
 #!tag = 比价,京东
 
 [Script]
-http-response ^https?:\/\/api\.m\.jd\.com\/client\.action\?functionId=wareBusiness script-path=https://raw.githubusercontent.com/Daniel-sj/loon-jd-price/main/jd_price.js, requires-body=true, timeout=10, tag=京东本地比价, argument="notifyOnFirst=true&notifyUnchanged=true&minDiff=0.01&debounceSeconds=10&maxRecords=200"
+http-response ^https?:\/\/api\.m\.jd\.com\/(?:.*functionId=(?:wareBusiness|serverBusiness|skuDetail)\b|(?:.*\/)?wareBusiness\b) script-path=https://raw.githubusercontent.com/Daniel-sj/loon-jd-price/main/jd_price.js, requires-body=true, timeout=10, enable=true, tag=京东本地比价, argument="notifyOnFirst=true&notifyUnchanged=true&minDiff=0.01&debounceSeconds=10&maxRecords=200"
 
 [MITM]
 hostname = api.m.jd.com

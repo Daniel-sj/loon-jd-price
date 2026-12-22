@@ -205,17 +205,19 @@ function extractProductFromResponse(data, fallbackSku) {
     }
   }
 
-  // 3) 有界递归兜底（深度 <= 6，避免遍历大 JSON 卡顿）
+  // 3) 有界递归兜底（深度 <= 7，避开优惠券/运费/门槛等易混淆字段）
   if (price === null || !skuId || !name) {
+    const ignoreKeyRe = /coupon|discount|freight|postage|threshold|limit|quota|saved|reduce|minus|point|bean|score|time|date|count|num|stock|id$/i;
+    const priceKeyRe = /^(?:finalPrice|jprice|jdPrice|handPrice|skuPrice|salePrice|realPrice|showPrice|discountPrice|pPrice|price)$/i;
     const seen = new Set();
-    const walk = (node, depth) => {
-      if (!node || typeof node !== "object" || depth > 6 || seen.has(node)) return;
+    const walk = (node, depth, parentKey) => {
+      if (!node || typeof node !== "object" || depth > 7 || seen.has(node)) return;
       if (price !== null && skuId && name) return;
       seen.add(node);
 
       if (Array.isArray(node)) {
-        for (let i = 0; i < Math.min(node.length, 40); i++) {
-          walk(node[i], depth + 1);
+        for (let i = 0; i < Math.min(node.length, 50); i++) {
+          walk(node[i], depth + 1, parentKey);
         }
         return;
       }
@@ -230,37 +232,26 @@ function extractProductFromResponse(data, fallbackSku) {
       if (!name && node.wareInfo && typeof node.wareInfo.name === "string") {
         name = node.wareInfo.name.trim();
       }
-      if (price === null) {
-        const keyCandidates = [
-          node.finalPrice,
-          node.jprice,
-          node.jdPrice,
-          node.handPrice,
-          node.skuPrice,
-        ];
-        for (const item of keyCandidates) {
-          if (item && typeof item === "object") {
-            const p = toPrice(item.value ?? item.p ?? item.price);
-            if (p !== null) {
-              price = p;
-              break;
-            }
-          } else {
-            const p = toPrice(item);
-            if (p !== null) {
-              price = p;
-              break;
-            }
-          }
-        }
-      }
 
       const keys = Object.keys(node);
-      for (let i = 0; i < Math.min(keys.length, 40); i++) {
-        walk(node[keys[i]], depth + 1);
+      for (let i = 0; i < Math.min(keys.length, 50); i++) {
+        const k = keys[i];
+        const v = node[k];
+        if (price === null && !ignoreKeyRe.test(parentKey || "") && priceKeyRe.test(k)) {
+          if (v && typeof v === "object") {
+            const p = toPrice(v.value ?? v.p ?? v.price ?? v.money ?? v.text);
+            if (p !== null) price = p;
+          } else {
+            const p = toPrice(v);
+            if (p !== null) price = p;
+          }
+        }
+        if (v && typeof v === "object" && !ignoreKeyRe.test(k)) {
+          walk(v, depth + 1, k);
+        }
       }
     };
-    walk(data, 0);
+    walk(data, 0, "");
   }
 
   return {
@@ -313,6 +304,21 @@ function shouldDebounce(skuId, price, debounceSeconds) {
   return false;
 }
 
+function notifyDiagOnce(reason, data, skuId) {
+  const now = Date.now();
+  const diagKey = "jd_local_price_diag_at_v1";
+  const lastAt = Number($persistentStore.read(diagKey) || 0);
+  const topKeys = data && typeof data === "object" ? Object.keys(data).slice(0, 12).join(",") : "";
+  console.log(`[jd_price] diag: ${reason} | sku=${skuId || "none"} | topKeys=${topKeys}`);
+  if (now - lastAt < 10 * 60 * 1000) return;
+  $persistentStore.write(String(now), diagKey);
+  $notification.post(
+    "京东比价 · 已触发但未识别到价格",
+    `原因：${reason}${skuId ? `（SKU ${skuId}）` : ""}`,
+    `请把 Loon 工具→脚本日志 里的 [jd_price] diag 那行发我，我马上帮你适配字段。\n顶层字段：${topKeys || "无"}`
+  );
+}
+
 function buildHistoryUrl(skuId) {
   const jdUrl = `https://item.jd.com/${encodeURIComponent(skuId)}.html`;
   return `https://tool.manmanbuy.com/historyLowest.aspx?url=${encodeURIComponent(jdUrl)}`;
@@ -324,22 +330,29 @@ function main() {
   const reqBody = typeof $request?.body === "string" ? $request.body : "";
   const respBody = typeof $response?.body === "string" ? $response.body : "";
 
-  if (!respBody) return;
+  if (!respBody) {
+    console.log(`[jd_price] empty response body for ${reqUrl.split("?")[0]}`);
+    return;
+  }
 
   let data;
   try {
     data = JSON.parse(respBody);
   } catch {
+    console.log(`[jd_price] non-JSON response for ${reqUrl.split("?")[0]}`);
     return;
   }
 
   const fallbackSku = extractSkuFromRequest(reqUrl, reqBody);
   const { skuId, name, price } = extractProductFromResponse(data, fallbackSku);
-  if (!skuId) return;
+  if (!skuId) {
+    notifyDiagOnce("未找到 skuId", data, null);
+    return;
+  }
 
-  // 若没解析到价格，不污染本地价格本；仅在需要时日志记录
+  // 若没解析到价格，不污染本地价格本；记录诊断日志并限频提醒
   if (price === null) {
-    console.log(`[jd_price] matched sku=${skuId}, but price not found`);
+    notifyDiagOnce("未找到价格字段", data, skuId);
     return;
   }
 
