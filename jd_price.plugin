@@ -1,0 +1,12 @@
+#!name = 京东本地比价助手
+#!desc = 记录你逛过的京东商品价格并自动对比涨跌，点击通知可跳转查看历史价格曲线。纯本地记录，不收集数据，无需慢慢买 Cookie。
+#!author = Daniel-sj
+#!homepage = https://github.com/Daniel-sj/loon-jd-price
+#!date = 2026-12-22
+#!tag = 比价,京东
+
+[Script]
+http-response ^https?:\/\/api\.m\.jd\.com\/client\.action\?functionId=wareBusiness script-path=https://raw.githubusercontent.com/Daniel-sj/loon-jd-price/main/jd_price.js, requires-body=true, timeout=10, tag=京东本地比价, argument="notifyOnFirst=true&notifyUnchanged=true&minDiff=0.01&debounceSeconds=10&maxRecords=200"
+
+[MITM]
+hostname = api.m.jd.com
